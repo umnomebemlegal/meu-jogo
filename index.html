@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#14231a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Jogo da Cobrinha</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    height: 100%;
+    background: #14231a;
+    color: #e8f5e9;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+    /* Impede rolagem, zoom e seleção de texto ao tocar */
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+
+  #app {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: max(12px, env(safe-area-inset-top)) 12px max(16px, env(safe-area-inset-bottom));
+  }
+
+  header {
+    width: 100%;
+    max-width: 480px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .placar { display: flex; gap: 16px; font-size: 15px; }
+  .placar b { font-size: 20px; display: block; color: #9be15d; }
+
+  .btn-topo {
+    background: #24412f;
+    color: #e8f5e9;
+    border: none;
+    border-radius: 10px;
+    padding: 10px 14px;
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .btn-topo:active { background: #2f5a3f; }
+
+  #area {
+    position: relative;
+    flex: 1;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 0;
+  }
+
+  canvas {
+    display: block;
+    border-radius: 12px;
+    background: #1d3326;
+    box-shadow: 0 0 0 3px #2f5a3f, 0 8px 24px rgba(0,0,0,.4);
+  }
+
+  #overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    text-align: center;
+    padding: 20px;
+  }
+  #overlay.oculto { display: none; }
+  #overlay .caixa {
+    background: rgba(20, 35, 26, .92);
+    border-radius: 16px;
+    padding: 24px 22px;
+    max-width: 320px;
+    box-shadow: 0 8px 30px rgba(0,0,0,.5);
+  }
+  #overlay h1 { font-size: 28px; margin-bottom: 8px; color: #9be15d; }
+  #overlay p { font-size: 15px; line-height: 1.45; opacity: .9; margin-bottom: 16px; }
+  #overlay button {
+    background: #9be15d;
+    color: #14231a;
+    border: none;
+    border-radius: 12px;
+    padding: 14px 28px;
+    font-size: 18px;
+    font-weight: 700;
+  }
+  #overlay button:active { transform: scale(.97); }
+
+  /* Botões direcionais (D-pad) */
+  #controles {
+    display: grid;
+    grid-template-columns: repeat(3, 68px);
+    grid-template-rows: repeat(2, 60px);
+    gap: 8px;
+  }
+  #controles button {
+    background: #24412f;
+    border: none;
+    border-radius: 14px;
+    color: #e8f5e9;
+    font-size: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #controles button.ativo, #controles button:active { background: #3d7350; }
+  #cima     { grid-column: 2; grid-row: 1; }
+  #esquerda { grid-column: 1; grid-row: 2; }
+  #baixo    { grid-column: 2; grid-row: 2; }
+  #direita  { grid-column: 3; grid-row: 2; }
+
+  .dica { font-size: 12px; opacity: .6; }
+
+  /* Em telas baixas (celular deitado), esconde o D-pad: deslizar continua funcionando */
+  @media (max-height: 520px) {
+    #controles, .dica { display: none; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="placar">
+      <div>Pontos<b id="pontos">0</b></div>
+      <div>Recorde<b id="recorde">0</b></div>
+    </div>
+    <button class="btn-topo" id="btnPausa" aria-label="Pausar">⏸</button>
+  </header>
+
+  <div id="area">
+    <canvas id="tela"></canvas>
+    <div id="overlay">
+      <div class="caixa">
+        <h1 id="titulo">🐍 Cobrinha</h1>
+        <p id="mensagem">Deslize o dedo na tela ou use as setas para mudar a direção. Coma as frutas e não bata em você mesmo nem nas paredes!</p>
+        <button id="btnJogar">Jogar</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="controles">
+    <button id="cima" data-dir="cima" aria-label="Cima">▲</button>
+    <button id="esquerda" data-dir="esquerda" aria-label="Esquerda">◀</button>
+    <button id="baixo" data-dir="baixo" aria-label="Baixo">▼</button>
+    <button id="direita" data-dir="direita" aria-label="Direita">▶</button>
+  </div>
+  <div class="dica">Deslize em qualquer lugar da tela ou toque nas setas</div>
+</div>
+
+<script>
+(() => {
+  // ---------- Configuração ----------
+  const COLUNAS = 20;           // tamanho do tabuleiro (20 x 20 quadrados)
+  const VELOCIDADE_INICIAL = 150; // milissegundos entre cada passo
+  const VELOCIDADE_MINIMA = 60;   // limite de velocidade máxima
+  const ACELERACAO = 4;           // ms a menos a cada fruta comida
+  const DISTANCIA_SWIPE = 24;     // pixels mínimos para considerar um deslize
+
+  const DIRECOES = {
+    cima:     { x: 0,  y: -1 },
+    baixo:    { x: 0,  y: 1 },
+    esquerda: { x: -1, y: 0 },
+    direita:  { x: 1,  y: 0 },
+  };
+
+  // ---------- Elementos ----------
+  const canvas = document.getElementById('tela');
+  const ctx = canvas.getContext('2d');
+  const area = document.getElementById('area');
+  const overlay = document.getElementById('overlay');
+  const titulo = document.getElementById('titulo');
+  const mensagem = document.getElementById('mensagem');
+  const btnJogar = document.getElementById('btnJogar');
+  const btnPausa = document.getElementById('btnPausa');
+  const elPontos = document.getElementById('pontos');
+  const elRecorde = document.getElementById('recorde');
+
+  // ---------- Estado ----------
+  let cobra, direcao, filaDirecoes, fruta, pontos, intervalo;
+  let estado = 'menu'; // 'menu' | 'jogando' | 'pausado' | 'fim'
+  let ultimoPasso = 0;
+  let tamCelula = 20;
+  let recorde = Number(localStorage.getItem('cobrinha-recorde')) || 0;
+  elRecorde.textContent = recorde;
+
+  // ---------- Tamanho da tela ----------
+  function redimensionar() {
+    const ret = area.getBoundingClientRect();
+    const lado = Math.floor(Math.min(ret.width, ret.height, 560));
+    tamCelula = Math.max(8, Math.floor(lado / COLUNAS));
+    const tamanho = tamCelula * COLUNAS;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.style.width = tamanho + 'px';
+    canvas.style.height = tamanho + 'px';
+    canvas.width = tamanho * dpr;
+    canvas.height = tamanho * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    desenhar();
+  }
+
+  // ---------- Lógica do jogo ----------
+  function novoJogo() {
+    const meio = Math.floor(COLUNAS / 2);
+    cobra = [
+      { x: meio,     y: meio },
+      { x: meio - 1, y: meio },
+      { x: meio - 2, y: meio },
+    ];
+    direcao = DIRECOES.direita;
+    filaDirecoes = [];
+    pontos = 0;
+    intervalo = VELOCIDADE_INICIAL;
+    elPontos.textContent = 0;
+    fruta = novaFruta();
+    estado = 'jogando';
+    overlay.classList.add('oculto');
+    btnPausa.textContent = '⏸';
+    ultimoPasso = performance.now();
+  }
+
+  function novaFruta() {
+    const livres = [];
+    for (let y = 0; y < COLUNAS; y++) {
+      for (let x = 0; x < COLUNAS; x++) {
+        if (!cobra.some(p => p.x === x && p.y === y)) livres.push({ x, y });
+      }
+    }
+    return livres[Math.floor(Math.random() * livres.length)] || null;
+  }
+
+  // Guarda as direções pedidas numa fila, para que toques rápidos
+  // não sejam perdidos e a cobra nunca vire 180° sobre si mesma.
+  function mudarDirecao(nome) {
+    const nova = DIRECOES[nome];
+    if (!nova) return;
+    if (estado === 'menu' || estado === 'fim') return;
+    if (estado === 'pausado') alternarPausa();
+    const referencia = filaDirecoes.length ? filaDirecoes[filaDirecoes.length - 1] : direcao;
+    if (nova.x === -referencia.x && nova.y === -referencia.y) return; // oposta
+    if (nova.x === referencia.x && nova.y === referencia.y) return;   // igual
+    if (filaDirecoes.length < 3) filaDirecoes.push(nova);
+  }
+
+  function passo() {
+    if (filaDirecoes.length) direcao = filaDirecoes.shift();
+    const cabeca = { x: cobra[0].x + direcao.x, y: cobra[0].y + direcao.y };
+    const vaiComer = fruta && cabeca.x === fruta.x && cabeca.y === fruta.y;
+
+    // Bateu na parede?
+    if (cabeca.x < 0 || cabeca.y < 0 || cabeca.x >= COLUNAS || cabeca.y >= COLUNAS) {
+      return fimDeJogo();
+    }
+    // Bateu no próprio corpo? (a ponta da cauda sai do lugar se não comer)
+    const corpo = vaiComer ? cobra : cobra.slice(0, -1);
+    if (corpo.some(p => p.x === cabeca.x && p.y === cabeca.y)) {
+      return fimDeJogo();
+    }
+
+    cobra.unshift(cabeca);
+    if (vaiComer) {
+      pontos++;
+      elPontos.textContent = pontos;
+      intervalo = Math.max(VELOCIDADE_MINIMA, intervalo - ACELERACAO);
+      vibrar(15);
+      fruta = novaFruta();
+      if (!fruta) return fimDeJogo(true); // encheu o tabuleiro todo!
+    } else {
+      cobra.pop();
+    }
+  }
+
+  function fimDeJogo(venceu = false) {
+    estado = 'fim';
+    vibrar([60, 40, 60]);
+    let novoRecorde = false;
+    if (pontos > recorde) {
+      recorde = pontos;
+      novoRecorde = true;
+      localStorage.setItem('cobrinha-recorde', recorde);
+      elRecorde.textContent = recorde;
+    }
+    titulo.textContent = venceu ? '🏆 Você venceu!' : 'Fim de jogo';
+    mensagem.textContent = `Você fez ${pontos} ponto${pontos === 1 ? '' : 's'}.` +
+      (novoRecorde && pontos > 0 ? ' Novo recorde! 🎉' : '');
+    btnJogar.textContent = 'Jogar de novo';
+    overlay.classList.remove('oculto');
+  }
+
+  function alternarPausa() {
+    if (estado === 'jogando') {
+      estado = 'pausado';
+      btnPausa.textContent = '▶';
+      titulo.textContent = 'Pausado';
+      mensagem.textContent = 'Toque em continuar ou deslize para voltar a jogar.';
+      btnJogar.textContent = 'Continuar';
+      overlay.classList.remove('oculto');
+    } else if (estado === 'pausado') {
+      estado = 'jogando';
+      btnPausa.textContent = '⏸';
+      overlay.classList.add('oculto');
+      ultimoPasso = performance.now();
+    }
+  }
+
+  function vibrar(padrao) {
+    if (navigator.vibrate) navigator.vibrate(padrao);
+  }
+
+  // ---------- Desenho ----------
+  function retanguloArredondado(x, y, l, a, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + l, y, x + l, y + a, r);
+    ctx.arcTo(x + l, y + a, x, y + a, r);
+    ctx.arcTo(x, y + a, x, y, r);
+    ctx.arcTo(x, y, x + l, y, r);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function desenhar() {
+    const t = tamCelula;
+    const tamanho = t * COLUNAS;
+
+    // Fundo quadriculado
+    ctx.fillStyle = '#1d3326';
+    ctx.fillRect(0, 0, tamanho, tamanho);
+    ctx.fillStyle = '#213a2b';
+    for (let y = 0; y < COLUNAS; y++) {
+      for (let x = (y % 2); x < COLUNAS; x += 2) {
+        ctx.fillRect(x * t, y * t, t, t);
+      }
+    }
+
+    if (!cobra) return;
+
+    // Fruta
+    if (fruta) {
+      const cx = fruta.x * t + t / 2;
+      const cy = fruta.y * t + t / 2;
+      ctx.fillStyle = '#ff5a5f';
+      ctx.beginPath();
+      ctx.arc(cx, cy + t * 0.05, t * 0.38, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#7bd389';
+      ctx.beginPath();
+      ctx.ellipse(cx + t * 0.12, cy - t * 0.32, t * 0.14, t * 0.07, -0.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Cobra: degradê da cabeça para a cauda
+    const n = cobra.length;
+    cobra.forEach((p, i) => {
+      const claridade = 62 - (i / Math.max(1, n - 1)) * 22;
+      ctx.fillStyle = `hsl(95, 68%, ${claridade}%)`;
+      const m = i === 0 ? 1 : 2; // margem
+      retanguloArredondado(p.x * t + m, p.y * t + m, t - m * 2, t - m * 2, t * 0.3);
+    });
+
+    // Olhos na cabeça
+    const c = cobra[0];
+    const cx = c.x * t + t / 2;
+    const cy = c.y * t + t / 2;
+    const frente = t * 0.18, lado = t * 0.2;
+    const olhos = [
+      { x: cx + direcao.x * frente - direcao.y * lado, y: cy + direcao.y * frente + direcao.x * lado },
+      { x: cx + direcao.x * frente + direcao.y * lado, y: cy + direcao.y * frente - direcao.x * lado },
+    ];
+    olhos.forEach(o => {
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(o.x, o.y, t * 0.12, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#14231a';
+      ctx.beginPath(); ctx.arc(o.x + direcao.x * t * 0.04, o.y + direcao.y * t * 0.04, t * 0.06, 0, Math.PI * 2); ctx.fill();
+    });
+  }
+
+  // ---------- Laço principal ----------
+  function laco(agora) {
+    if (estado === 'jogando') {
+      // Pode dar mais de um passo se o celular travou um pouco,
+      // mas limita para não "teletransportar" a cobra.
+      let passos = 0;
+      while (agora - ultimoPasso >= intervalo && estado === 'jogando' && passos < 3) {
+        passo();
+        ultimoPasso += intervalo;
+        passos++;
+      }
+      if (agora - ultimoPasso >= intervalo) ultimoPasso = agora;
+    }
+    desenhar();
+    requestAnimationFrame(laco);
+  }
+
+  // ---------- Controles por toque (deslizar) ----------
+  let toqueInicio = null;
+
+  document.addEventListener('touchstart', e => {
+    if (e.target.closest('button')) return; // botões tratam o próprio toque
+    const t = e.touches[0];
+    toqueInicio = { x: t.clientX, y: t.clientY };
+  }, { passive: true });
+
+  document.addEventListener('touchmove', e => {
+    // Bloqueia rolagem/"puxar para atualizar" do navegador
+    e.preventDefault();
+    if (!toqueInicio) return;
+    const t = e.touches[0];
+    const dx = t.clientX - toqueInicio.x;
+    const dy = t.clientY - toqueInicio.y;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < DISTANCIA_SWIPE) return;
+    if (Math.abs(dx) > Math.abs(dy)) mudarDirecao(dx > 0 ? 'direita' : 'esquerda');
+    else mudarDirecao(dy > 0 ? 'baixo' : 'cima');
+    // Reinicia o ponto de partida: permite fazer curvas sem tirar o dedo
+    toqueInicio = { x: t.clientX, y: t.clientY };
+  }, { passive: false });
+
+  document.addEventListener('touchend', () => { toqueInicio = null; });
+  document.addEventListener('touchcancel', () => { toqueInicio = null; });
+
+  // ---------- Botões direcionais ----------
+  document.querySelectorAll('#controles button').forEach(botao => {
+    botao.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      botao.classList.add('ativo');
+      mudarDirecao(botao.dataset.dir);
+    });
+    const soltar = () => botao.classList.remove('ativo');
+    botao.addEventListener('pointerup', soltar);
+    botao.addEventListener('pointerleave', soltar);
+    botao.addEventListener('pointercancel', soltar);
+  });
+
+  // blur() tira o foco do botão, para a barra de espaço não "clicar" nele de novo
+  btnJogar.addEventListener('click', () => {
+    btnJogar.blur();
+    if (estado === 'pausado') alternarPausa();
+    else novoJogo();
+  });
+  btnPausa.addEventListener('click', () => {
+    btnPausa.blur();
+    alternarPausa();
+  });
+
+  // ---------- Teclado (para jogar no computador também) ----------
+  const TECLAS = {
+    ArrowUp: 'cima', ArrowDown: 'baixo', ArrowLeft: 'esquerda', ArrowRight: 'direita',
+    w: 'cima', s: 'baixo', a: 'esquerda', d: 'direita',
+  };
+  document.addEventListener('keydown', e => {
+    const tecla = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (TECLAS[tecla]) {
+      e.preventDefault();
+      mudarDirecao(TECLAS[tecla]);
+    } else if (tecla === ' ' || tecla === 'Enter') {
+      e.preventDefault();
+      if (estado === 'menu' || estado === 'fim') novoJogo();
+      else alternarPausa();
+    } else if (tecla === 'p' || tecla === 'Escape') {
+      alternarPausa();
+    }
+  });
+
+  // Pausa sozinho se o usuário trocar de aplicativo/aba
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && estado === 'jogando') alternarPausa();
+  });
+
+  window.addEventListener('resize', redimensionar);
+  window.addEventListener('orientationchange', () => setTimeout(redimensionar, 200));
+
+  redimensionar();
+  requestAnimationFrame(laco);
+})();
+</script>
+</body>
+</html>
