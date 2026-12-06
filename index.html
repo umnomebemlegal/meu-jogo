@@ -43,8 +43,9 @@
     gap: 8px;
   }
 
-  .placar { display: flex; gap: 16px; font-size: 15px; }
-  .placar b { font-size: 20px; display: block; color: #9be15d; }
+  .placar { display: flex; gap: 14px; font-size: 12px; opacity: .95; }
+  .placar b { font-size: 20px; display: block; color: #9be15d; white-space: nowrap; }
+  .placar .destaque b { color: #ffd166; }
 
   .btn-topo {
     background: #24412f;
@@ -141,6 +142,8 @@
 <div id="app">
   <header>
     <div class="placar">
+      <div class="destaque">Fase<b id="fase">1/3</b></div>
+      <div class="destaque">Faltam<b id="faltam">5 🍎</b></div>
       <div>Pontos<b id="pontos">0</b></div>
       <div>Recorde<b id="recorde">0</b></div>
     </div>
@@ -152,7 +155,7 @@
     <div id="overlay">
       <div class="caixa">
         <h1 id="titulo">🐍 Cobrinha</h1>
-        <p id="mensagem">Deslize o dedo na tela ou use as setas para mudar a direção. Coma as frutas e não bata em você mesmo nem nas paredes!</p>
+        <p id="mensagem">São 3 fases. Coma 5 maçãs para passar de fase. Não bata nas pedras, nas paredes nem em você mesmo! Deslize o dedo na tela ou use as setas.</p>
         <button id="btnJogar">Jogar</button>
       </div>
     </div>
@@ -171,10 +174,72 @@
 (() => {
   // ---------- Configuração ----------
   const COLUNAS = 20;           // tamanho do tabuleiro (20 x 20 quadrados)
-  const VELOCIDADE_INICIAL = 150; // milissegundos entre cada passo
-  const VELOCIDADE_MINIMA = 60;   // limite de velocidade máxima
-  const ACELERACAO = 4;           // ms a menos a cada fruta comida
+  const MACAS_POR_FASE = 5;       // maçãs para passar de fase
+  const ACELERACAO = 3;           // ms a menos a cada maçã comida
   const DISTANCIA_SWIPE = 24;     // pixels mínimos para considerar um deslize
+
+  // ---------- Fases ----------
+  // Funções que geram listas de quadrados ocupados por pedras.
+  // "buracos" são posições deixadas livres (passagens).
+  const linha  = (x1, x2, y, buracos = []) => {
+    const r = [];
+    for (let x = x1; x <= x2; x++) if (!buracos.includes(x)) r.push({ x, y });
+    return r;
+  };
+  const coluna = (x, y1, y2, buracos = []) => {
+    const r = [];
+    for (let y = y1; y <= y2; y++) if (!buracos.includes(y)) r.push({ x, y });
+    return r;
+  };
+  // Cantoneira em "L": braço horizontal e vertical a partir do canto (x, y).
+  // dx/dy dizem para que lado os braços crescem (1 ou -1).
+  const cantoneira = (x, y, dx, dy, tam = 5) => {
+    const r = [];
+    for (let i = 0; i < tam; i++) r.push({ x: x + i * dx, y });
+    for (let i = 1; i < tam; i++) r.push({ x, y: y + i * dy });
+    return r;
+  };
+
+  // A cobra sempre começa no meio (linha 10), indo para a direita,
+  // então nenhuma fase tem pedras nessa linha perto do começo.
+  const FASES = [
+    {
+      nome: 'Fase 1',
+      dica: 'Duas fileiras de pedras. Fácil!',
+      velocidade: 160,
+      fundo: ['#1d3326', '#213a2b'],
+      pedras: [
+        ...linha(6, 13, 4),
+        ...linha(6, 13, 15),
+      ],
+    },
+    {
+      nome: 'Fase 2',
+      dica: 'Pedras nos quatro cantos e a cobra mais rápida.',
+      velocidade: 140,
+      fundo: ['#1f2d36', '#23343e'],
+      pedras: [
+        ...cantoneira(3, 3, 1, 1),
+        ...cantoneira(16, 3, -1, 1),
+        ...cantoneira(3, 16, 1, -1),
+        ...cantoneira(16, 16, -1, -1),
+      ],
+    },
+    {
+      nome: 'Fase 3',
+      dica: 'Uma muralha com 4 portas e barreiras dentro. Cuidado!',
+      velocidade: 125,
+      fundo: ['#33241d', '#3a2a22'],
+      pedras: [
+        ...linha(2, 17, 2, [9, 10]),     // muralha de cima, com porta
+        ...linha(2, 17, 17, [9, 10]),    // muralha de baixo, com porta
+        ...coluna(2, 3, 16, [9, 10]),    // muralha da esquerda, com porta
+        ...coluna(17, 3, 16, [9, 10]),   // muralha da direita, com porta
+        ...linha(6, 13, 6),              // barreira de dentro (cima)
+        ...linha(6, 13, 14),             // barreira de dentro (baixo)
+      ],
+    },
+  ];
 
   const DIRECOES = {
     cima:     { x: 0,  y: -1 },
@@ -194,10 +259,16 @@
   const btnPausa = document.getElementById('btnPausa');
   const elPontos = document.getElementById('pontos');
   const elRecorde = document.getElementById('recorde');
+  const elFase = document.getElementById('fase');
+  const elFaltam = document.getElementById('faltam');
 
   // ---------- Estado ----------
   let cobra, direcao, filaDirecoes, fruta, pontos, intervalo;
-  let estado = 'menu'; // 'menu' | 'jogando' | 'pausado' | 'fim'
+  let fase = 0;            // índice da fase atual (0, 1 ou 2)
+  let macasNaFase = 0;     // maçãs comidas na fase atual
+  let pedras = new Set();  // posições das pedras, no formato "x,y"
+  // 'menu' | 'jogando' | 'pausado' | 'entreFases' | 'fim'
+  let estado = 'menu';
   let ultimoPasso = 0;
   let tamCelula = 20;
   let recorde = Number(localStorage.getItem('cobrinha-recorde')) || 0;
@@ -219,7 +290,11 @@
   }
 
   // ---------- Lógica do jogo ----------
-  function novoJogo() {
+  // Monta o tabuleiro de uma fase: pedras, cobra no meio e a primeira maçã.
+  function prepararFase(indice) {
+    fase = indice;
+    const f = FASES[fase];
+    pedras = new Set(f.pedras.map(p => p.x + ',' + p.y));
     const meio = Math.floor(COLUNAS / 2);
     cobra = [
       { x: meio,     y: meio },
@@ -228,20 +303,71 @@
     ];
     direcao = DIRECOES.direita;
     filaDirecoes = [];
-    pontos = 0;
-    intervalo = VELOCIDADE_INICIAL;
-    elPontos.textContent = 0;
+    macasNaFase = 0;
+    intervalo = f.velocidade;
     fruta = novaFruta();
+    atualizarPlacar();
+  }
+
+  function atualizarPlacar() {
+    elFase.textContent = `${fase + 1}/${FASES.length}`;
+    elFaltam.textContent = `${MACAS_POR_FASE - macasNaFase} 🍎`;
+    elPontos.textContent = pontos;
+  }
+
+  function comecarAJogar() {
     estado = 'jogando';
     overlay.classList.add('oculto');
     btnPausa.textContent = '⏸';
     ultimoPasso = performance.now();
   }
 
+  function novoJogo() {
+    pontos = 0;
+    prepararFase(0);
+    comecarAJogar();
+  }
+
+  // Chamada quando a cobra come a 5ª maçã da fase.
+  function passarDeFase() {
+    vibrar([30, 30, 30]);
+    if (fase + 1 >= FASES.length) return vitoria();
+    prepararFase(fase + 1);
+    estado = 'entreFases';
+    const f = FASES[fase];
+    titulo.textContent = `⭐ ${f.nome}`;
+    mensagem.textContent = `Muito bem! ${f.dica} Coma mais ${MACAS_POR_FASE} maçãs.`;
+    btnJogar.textContent = 'Começar';
+    overlay.classList.remove('oculto');
+  }
+
+  function vitoria() {
+    estado = 'fim';
+    const novoRecorde = salvarRecorde();
+    titulo.textContent = '🏆 Você venceu!';
+    mensagem.textContent = `Você passou pelas ${FASES.length} fases e comeu ${pontos} maçãs!` +
+      (novoRecorde ? ' Novo recorde! 🎉' : '');
+    btnJogar.textContent = 'Jogar de novo';
+    overlay.classList.remove('oculto');
+  }
+
+  function salvarRecorde() {
+    if (pontos <= recorde) return false;
+    recorde = pontos;
+    localStorage.setItem('cobrinha-recorde', recorde);
+    elRecorde.textContent = recorde;
+    return true;
+  }
+
+  function temPedra(x, y) {
+    return pedras.has(x + ',' + y);
+  }
+
   function novaFruta() {
     const livres = [];
     for (let y = 0; y < COLUNAS; y++) {
       for (let x = 0; x < COLUNAS; x++) {
+        if (temPedra(x, y)) continue;
         if (!cobra.some(p => p.x === x && p.y === y)) livres.push({ x, y });
       }
     }
@@ -253,7 +379,7 @@
   function mudarDirecao(nome) {
     const nova = DIRECOES[nome];
     if (!nova) return;
-    if (estado === 'menu' || estado === 'fim') return;
+    if (estado !== 'jogando' && estado !== 'pausado') return;
     if (estado === 'pausado') alternarPausa();
     const referencia = filaDirecoes.length ? filaDirecoes[filaDirecoes.length - 1] : direcao;
     if (nova.x === -referencia.x && nova.y === -referencia.y) return; // oposta
@@ -268,40 +394,40 @@
 
     // Bateu na parede?
     if (cabeca.x < 0 || cabeca.y < 0 || cabeca.x >= COLUNAS || cabeca.y >= COLUNAS) {
-      return fimDeJogo();
+      return fimDeJogo('Você bateu na parede.');
+    }
+    // Bateu numa pedra?
+    if (temPedra(cabeca.x, cabeca.y)) {
+      return fimDeJogo('Você bateu numa pedra.');
     }
     // Bateu no próprio corpo? (a ponta da cauda sai do lugar se não comer)
     const corpo = vaiComer ? cobra : cobra.slice(0, -1);
     if (corpo.some(p => p.x === cabeca.x && p.y === cabeca.y)) {
-      return fimDeJogo();
+      return fimDeJogo('Você bateu em você mesmo.');
     }
 
     cobra.unshift(cabeca);
     if (vaiComer) {
       pontos++;
-      elPontos.textContent = pontos;
-      intervalo = Math.max(VELOCIDADE_MINIMA, intervalo - ACELERACAO);
+      macasNaFase++;
+      atualizarPlacar();
+      if (macasNaFase >= MACAS_POR_FASE) return passarDeFase();
+      intervalo = Math.max(60, intervalo - ACELERACAO);
       vibrar(15);
       fruta = novaFruta();
-      if (!fruta) return fimDeJogo(true); // encheu o tabuleiro todo!
     } else {
       cobra.pop();
     }
   }
 
-  function fimDeJogo(venceu = false) {
+  function fimDeJogo(motivo) {
     estado = 'fim';
     vibrar([60, 40, 60]);
-    let novoRecorde = false;
-    if (pontos > recorde) {
-      recorde = pontos;
-      novoRecorde = true;
-      localStorage.setItem('cobrinha-recorde', recorde);
-      elRecorde.textContent = recorde;
-    }
-    titulo.textContent = venceu ? '🏆 Você venceu!' : 'Fim de jogo';
-    mensagem.textContent = `Você fez ${pontos} ponto${pontos === 1 ? '' : 's'}.` +
-      (novoRecorde && pontos > 0 ? ' Novo recorde! 🎉' : '');
+    const novoRecorde = salvarRecorde();
+    titulo.textContent = 'Fim de jogo';
+    mensagem.textContent = `${motivo} Você chegou à fase ${fase + 1} e comeu ` +
+      `${pontos} maçã${pontos === 1 ? '' : 's'}.` +
+      (novoRecorde ? ' Novo recorde! 🎉' : '');
     btnJogar.textContent = 'Jogar de novo';
     overlay.classList.remove('oculto');
   }
@@ -342,15 +468,25 @@
     const t = tamCelula;
     const tamanho = t * COLUNAS;
 
-    // Fundo quadriculado
-    ctx.fillStyle = '#1d3326';
+    // Fundo quadriculado (cada fase tem uma cor)
+    const [cor1, cor2] = FASES[fase].fundo;
+    ctx.fillStyle = cor1;
     ctx.fillRect(0, 0, tamanho, tamanho);
-    ctx.fillStyle = '#213a2b';
+    ctx.fillStyle = cor2;
     for (let y = 0; y < COLUNAS; y++) {
       for (let x = (y % 2); x < COLUNAS; x += 2) {
         ctx.fillRect(x * t, y * t, t, t);
       }
     }
+
+    // Pedras (obstáculos)
+    pedras.forEach(chave => {
+      const [x, y] = chave.split(',').map(Number);
+      ctx.fillStyle = '#5c544a';
+      retanguloArredondado(x * t + 1, y * t + 1, t - 2, t - 2, t * 0.22);
+      ctx.fillStyle = '#8f8575';
+      retanguloArredondado(x * t + 3, y * t + 2, t - 6, t * 0.45, t * 0.18);
+    });
 
     if (!cobra) return;
 
@@ -454,6 +590,7 @@
   btnJogar.addEventListener('click', () => {
     btnJogar.blur();
     if (estado === 'pausado') alternarPausa();
+    else if (estado === 'entreFases') comecarAJogar();
     else novoJogo();
   });
   btnPausa.addEventListener('click', () => {
@@ -474,6 +611,7 @@
     } else if (tecla === ' ' || tecla === 'Enter') {
       e.preventDefault();
       if (estado === 'menu' || estado === 'fim') novoJogo();
+      else if (estado === 'entreFases') comecarAJogar();
       else alternarPausa();
     } else if (tecla === 'p' || tecla === 'Escape') {
       alternarPausa();
@@ -488,6 +626,8 @@
   window.addEventListener('resize', redimensionar);
   window.addEventListener('orientationchange', () => setTimeout(redimensionar, 200));
 
+  pontos = 0;
+  prepararFase(0); // mostra a fase 1 atrás da tela inicial
   redimensionar();
   requestAnimationFrame(laco);
 })();
